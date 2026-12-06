@@ -1,0 +1,326 @@
+openapi: 3.1.0
+
+info:
+  title: MuppetWorld Orders API
+  version: 1.0.0
+  description: |
+    Sample API documentation created to demonstrate technical writing skills.
+    Not tied to a real company or live API.
+
+    The Orders API lets you create and retrieve customer orders.
+    Every request must include an API key. See the Authentication guide.
+
+servers:
+  - url: https://MuppetWorld.com/v1
+    description: Production (use sk_test_ keys for the sandbox)
+
+tags:
+  - name: Orders
+    description: Create and retrieve orders.
+
+security:
+  - bearerAuth: []
+
+paths:
+  /orders:
+    post:
+      tags: [Orders]
+      operationId: createOrder
+      summary: Create an order
+      description: |
+        Submits a new order for a customer. Use this endpoint when a customer
+        completes checkout and you need to record the order for fulfillment
+        and billing.
+
+        New orders start in `pending` status until payment is confirmed.
+        Rate limit: 100 requests per minute per API key.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: >
+            A unique string that lets you retry a request safely without
+            creating a duplicate order. Recommended on every request.
+          schema:
+            type: string
+            examples: ["8f14e45f-ceea-4d5a-9b1e-3f2c1a7e9b21"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateOrderRequest"
+            example:
+              customer_id: cust_9f8a7b6c
+              items:
+                - sku: SKU-1001
+                  quantity: 2
+                  unit_price: 1499
+              shipping_address:
+                line1: 123 Main St
+                city: Zzyzx
+                state: CA
+                postal_code: "92309"
+                country: US
+              currency: USD
+      responses:
+        "201":
+          description: Order created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Order"
+              example:
+                id: order_5d3e2f1a
+                status: pending
+                customer_id: cust_9f8a7b6c
+                total_amount: 2998
+                currency: USD
+                created_at: "2026-09-14T18:22:03Z"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Customer not found. The `customer_id` does not exist.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  code: customer_not_found
+                  message: "No customer exists with id 'cust_9f8a7b6c'."
+        "409":
+          description: >
+            Duplicate request. The `Idempotency-Key` was reused with a
+            different payload.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: >
+            Business logic error, for example an item is out of stock.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          description: Server error. Retry with exponential backoff.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /orders/{order_id}:
+    get:
+      tags: [Orders]
+      operationId: getOrder
+      summary: Retrieve an order
+      description: Returns a single order by its ID.
+      parameters:
+        - name: order_id
+          in: path
+          required: true
+          description: The unique ID of the order.
+          schema:
+            type: string
+            examples: ["order_5d3e2f1a"]
+      responses:
+        "200":
+          description: The order.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Order"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: No order exists with this ID.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+webhooks:
+  orderEvent:
+    post:
+      tags: [Orders]
+      summary: Order and payment events
+      description: |
+        MuppetWorld sends a POST request to your registered endpoint when a
+        subscribed event occurs. Respond with `200 OK` to confirm receipt.
+        If you don't, delivery is retried up to 5 times with exponential backoff.
+
+        Verify the `MuppetWorld-Signature` header on every request.
+        See the Webhooks guide for the steps.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WebhookEvent"
+            example:
+              id: evt_7a2c9f1b
+              type: order.created
+              created_at: "2026-09-14T18:22:03Z"
+              data:
+                id: order_5d3e2f1a
+                status: pending
+                customer_id: cust_9f8a7b6c
+                total_amount: 2998
+                currency: USD
+      responses:
+        "200":
+          description: Event received.
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: >
+        Send your API key in the Authorization header:
+        `Authorization: Bearer YOUR_API_KEY`. Use `sk_test_` keys for the
+        sandbox and `sk_live_` keys for production.
+
+  responses:
+    BadRequest:
+      description: Malformed request, such as a missing required field or invalid data type.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Unauthorized:
+      description: Authentication failed. The API key is missing or invalid.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              code: invalid_api_key
+              message: The API key provided is not valid. Check your dashboard for your active keys.
+    RateLimited:
+      description: Too many requests. The limit is 100 requests per minute per API key.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+
+  schemas:
+    CreateOrderRequest:
+      type: object
+      required: [customer_id, items, shipping_address]
+      properties:
+        customer_id:
+          type: string
+          description: Unique ID of the customer placing the order.
+        items:
+          type: array
+          description: The items in the order.
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/Item"
+        shipping_address:
+          $ref: "#/components/schemas/Address"
+        currency:
+          type: string
+          description: ISO 4217 currency code.
+          default: USD
+        notes:
+          type: string
+          description: Internal notes attached to the order. Not visible to the customer.
+
+    Item:
+      type: object
+      required: [sku, quantity, unit_price]
+      properties:
+        sku:
+          type: string
+          description: Product SKU.
+        quantity:
+          type: integer
+          minimum: 1
+          description: Number of units.
+        unit_price:
+          type: integer
+          description: Price per unit in the smallest currency unit, such as cents.
+
+    Address:
+      type: object
+      required: [line1, city, state, postal_code, country]
+      properties:
+        line1:
+          type: string
+        city:
+          type: string
+        state:
+          type: string
+        postal_code:
+          type: string
+        country:
+          type: string
+          description: Two-letter country code.
+
+    Order:
+      type: object
+      properties:
+        id:
+          type: string
+          description: Unique ID of the order.
+        status:
+          type: string
+          description: Current order status. New orders are `pending` until payment is confirmed.
+          examples: [pending]
+        customer_id:
+          type: string
+        total_amount:
+          type: integer
+          description: Order total in the smallest currency unit, such as cents.
+        currency:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+
+    WebhookEvent:
+      type: object
+      properties:
+        id:
+          type: string
+          description: Unique ID of this event. Use it to detect duplicates.
+        type:
+          type: string
+          description: The event type.
+          enum:
+            - order.created
+            - order.updated
+            - order.cancelled
+            - payment.succeeded
+            - payment.failed
+        created_at:
+          type: string
+          format: date-time
+          description: When the event occurred (ISO 8601).
+        data:
+          type: object
+          description: Event-specific payload. The structure varies by event type.
+
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+              description: A machine-readable error code.
+            message:
+              type: string
+              description: A human-readable explanation.
